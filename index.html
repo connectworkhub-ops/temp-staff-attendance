@@ -205,6 +205,12 @@
                   <input type="file" id="staff-photo-input" accept="image/*" onchange="handlePhotoFileChange(event)" class="hidden" />
                 </label>
 
+                <label class="cursor-pointer sm:hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-700 transition">
+                  <i data-lucide="camera" class="w-3.5 h-3.5"></i>
+                  <span>Rear Cam</span>
+                  <input type="file" id="staff-rear-cam-input" accept="image/*" capture="environment" onchange="handlePhotoFileChange(event)" class="hidden" />
+                </label>
+
                 <button
                   type="button"
                   id="btn-start-camera"
@@ -1208,17 +1214,49 @@ CREATE POLICY "Public staff photos access" ON storage.objects
     async function startCamera() {
       try {
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-          showToast('Camera access is not supported in this browser.', 'error');
+          showToast('Live camera not supported here. Use Rear Cam / Upload instead.', 'error');
+          const rearFallback = document.getElementById('staff-rear-cam-input');
+          if (rearFallback) rearFallback.click();
           return;
         }
-        // Prefer rear/back camera ('environment'), fallback to default camera on laptops/desktops
+
+        stopCamera();
+
+        // 1. Try exact rear camera first on mobile devices
         try {
           cameraStream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: { ideal: 'environment' } },
+            audio: false,
+            video: { facingMode: { exact: 'environment' } },
           });
-        } catch (rearErr) {
-          cameraStream = await navigator.mediaDevices.getUserMedia({ video: true });
+        } catch (exactErr) {
+          // 2. Try ideal rear camera or enumerate physical back/rear camera deviceId
+          try {
+            const devices = await navigator.mediaDevices.enumerateDevices();
+            const videoDevices = devices.filter((d) => d.kind === 'videoinput');
+            const backDevice = videoDevices.find((d) =>
+              /back|rear|environment|world/i.test(d.label || '')
+            );
+
+            if (backDevice && backDevice.deviceId) {
+              cameraStream = await navigator.mediaDevices.getUserMedia({
+                audio: false,
+                video: { deviceId: { exact: backDevice.deviceId } },
+              });
+            } else {
+              cameraStream = await navigator.mediaDevices.getUserMedia({
+                audio: false,
+                video: { facingMode: 'environment' },
+              });
+            }
+          } catch (idealErr) {
+            // 3. Final fallback to any available webcam
+            cameraStream = await navigator.mediaDevices.getUserMedia({
+              audio: false,
+              video: true,
+            });
+          }
         }
+
         const video = document.getElementById('camera-video');
         const img = document.getElementById('photo-preview');
         const placeholder = document.getElementById('photo-placeholder');
@@ -1227,12 +1265,25 @@ CREATE POLICY "Public staff photos access" ON storage.objects
 
         img.classList.add('hidden');
         placeholder.classList.add('hidden');
+        video.setAttribute('playsinline', '');
+        video.setAttribute('muted', '');
+        video.muted = true;
         video.srcObject = cameraStream;
         video.classList.remove('hidden');
+
+        // Explicitly call video.play() so iOS Safari & Android Chrome start rendering frames immediately
+        try {
+          await video.play();
+        } catch (playErr) {
+          console.warn('Video play retry:', playErr);
+        }
+
         btnStart.classList.add('hidden');
         btnSnap.classList.remove('hidden');
       } catch (err) {
-        showToast('Unable to access camera: ' + err.message, 'error');
+        showToast('Camera blocked or unavailable — opening device rear camera.', 'info');
+        const rearFallback = document.getElementById('staff-rear-cam-input');
+        if (rearFallback) rearFallback.click();
       }
     }
 
