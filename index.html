@@ -1211,7 +1211,14 @@ CREATE POLICY "Public staff photos access" ON storage.objects
           showToast('Camera access is not supported in this browser.', 'error');
           return;
         }
-        cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
+        // Prefer rear/back camera ('environment'), fallback to default camera on laptops/desktops
+        try {
+          cameraStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: 'environment' } },
+          });
+        } catch (rearErr) {
+          cameraStream = await navigator.mediaDevices.getUserMedia({ video: true });
+        }
         const video = document.getElementById('camera-video');
         const img = document.getElementById('photo-preview');
         const placeholder = document.getElementById('photo-placeholder');
